@@ -65,20 +65,6 @@ static void start_advertising(void) {
     /* Set advertising flags */
     adv_fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
 
-    /* Set device name */
-    name = ble_svc_gap_device_name();
-    adv_fields.name = (uint8_t *)name;
-    adv_fields.name_len = strlen(name);
-    adv_fields.name_is_complete = 1;
-
-    /* Set device tx power */
-    adv_fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
-    adv_fields.tx_pwr_lvl_is_present = 1;
-
-    /* Set device appearance */
-    adv_fields.appearance = BLE_GAP_APPEARANCE_GENERIC_TAG;
-    adv_fields.appearance_is_present = 1;
-
     /* Set device LE role */
     adv_fields.le_role = BLE_GAP_LE_ROLE_PERIPHERAL;
     adv_fields.le_role_is_present = 1;
@@ -99,18 +85,19 @@ static void start_advertising(void) {
         return;
     }
 
-    /* Set device address */
-    rsp_fields.device_addr = addr_val;
-    rsp_fields.device_addr_type = own_addr_type;
-    rsp_fields.device_addr_is_present = 1;
+    /* Set device name in scan response */
+    name = ble_svc_gap_device_name();
+    rsp_fields.name = (uint8_t *)name;
+    rsp_fields.name_len = strlen(name);
+    rsp_fields.name_is_complete = 1;
 
-    /* Set URI */
-    rsp_fields.uri = esp_uri;
-    rsp_fields.uri_len = sizeof(esp_uri);
+    /* Set device tx power in scan response */
+    rsp_fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
+    rsp_fields.tx_pwr_lvl_is_present = 1;
 
-    /* Set advertising interval */
-    rsp_fields.adv_itvl = BLE_GAP_ADV_ITVL_MS(500);
-    rsp_fields.adv_itvl_is_present = 1;
+    /* Set device appearance in scan response */
+    rsp_fields.appearance = BLE_GAP_APPEARANCE_GENERIC_TAG;
+    rsp_fields.appearance_is_present = 1;
 
     /* Set scan response fields */
     rc = ble_gap_adv_rsp_set_fields(&rsp_fields);
@@ -126,6 +113,15 @@ static void start_advertising(void) {
     /* Set advertising interval */
     adv_params.itvl_min = BLE_GAP_ADV_ITVL_MS(500);
     adv_params.itvl_max = BLE_GAP_ADV_ITVL_MS(510);
+
+    /* If advertising is already active, stop it first to ensure clean state */
+    if (ble_gap_adv_active()) {
+        rc = ble_gap_adv_stop();
+        if (rc != 0 && rc != BLE_HS_EALREADY) {
+            ESP_LOGE(TAG, "failed to stop advertising, error code: %d", rc);
+            return;
+        }
+    }
 
     /* Start advertising */
     rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &adv_params,
@@ -326,8 +322,41 @@ void update_adv_data(int16_t temp, uint16_t press, uint16_t hum) {
     current_atm_data.hum = hum;
     atm_data_valid = true;
 
-    /* If we are already advertising, update the data */
+    /* If we are already advertising, only update the data fields */
     if (ble_gap_adv_active()) {
+        struct ble_hs_adv_fields adv_fields = {0};
+        struct ble_hs_adv_fields rsp_fields = {0};
+        const char *name;
+        uint8_t mfg_data[sizeof(struct atm_data) + 2];
+
+        /* Prepare advertisement fields */
+        adv_fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+        adv_fields.le_role = BLE_GAP_LE_ROLE_PERIPHERAL;
+        adv_fields.le_role_is_present = 1;
+
+        uint16_t company_id = COMPANY_ID;
+        memcpy(mfg_data, &company_id, 2);
+        memcpy(mfg_data + 2, &current_atm_data, sizeof(struct atm_data));
+        adv_fields.mfg_data = mfg_data;
+        adv_fields.mfg_data_len = sizeof(mfg_data);
+
+        ble_gap_adv_set_fields(&adv_fields);
+
+        /* Prepare scan response fields */
+        name = ble_svc_gap_device_name();
+        rsp_fields.name = (uint8_t *)name;
+        rsp_fields.name_len = strlen(name);
+        rsp_fields.name_is_complete = 1;
+
+        rsp_fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
+        rsp_fields.tx_pwr_lvl_is_present = 1;
+
+        rsp_fields.appearance = BLE_GAP_APPEARANCE_GENERIC_TAG;
+        rsp_fields.appearance_is_present = 1;
+
+        ble_gap_adv_rsp_set_fields(&rsp_fields);
+    } else {
+        /* Not advertising yet, start it now */
         start_advertising();
     }
 }
